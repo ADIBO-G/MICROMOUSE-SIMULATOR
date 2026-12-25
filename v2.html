@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Micromouse V2 Simulator</title>
+<meta name="claude:search" content="A 3D micromouse maze simulator. A differential-drive robot explores with flood fill or wall following, then does a speed run, with live telemetry and a 2D map. Dark robotics lab dashboard.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Semi+Condensed:wght@600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0e151d;--p:#16202b;--l:#2b3a49;--t:#e3ebf2;--m:#8fa2b5;--r:#e5483f;--c:#4cc9e0;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:13px Barlow,system-ui,sans-serif}
+main{max-width:1100px;margin:auto;padding:8px;display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+section,details,#bar{background:var(--p);border:1px solid var(--l);border-radius:6px;padding:10px;min-width:0}
+h1,h2{font-family:'Barlow Semi Condensed',sans-serif;margin:0 0 8px;font-size:20px}h2{font-size:17px;margin-top:8px}
+button,select,input{font:inherit;color:var(--t);background:#22303f;border:1px solid var(--l);border-radius:4px;padding:6px 10px}
+button{cursor:pointer}button:hover{border-color:var(--c)}#start{background:var(--r);font-weight:600}
+#bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}#bar h1{margin:0 auto 0 0}
+label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:5px 0}input[type=number]{width:90px}
+#view{height:78vh;min-height:360px;padding:0;overflow:hidden;touch-action:none;position:relative}
+#banner,#warn{position:absolute;left:10px;top:10px;background:#000b;padding:6px 12px;border-radius:4px;font-size:17px;pointer-events:none}#warn{top:52px;background:var(--r);display:none}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}.scroll{overflow-x:auto}summary{cursor:pointer}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{padding:4px;border-bottom:1px solid var(--l);text-align:left;vertical-align:top}
+canvas{display:block;max-width:100%}#map{width:100%}#learn{font-size:15px;line-height:1.5}
+#tl{display:flex;gap:4px}#tl div{flex:1;border-top:5px solid var(--l);padding-top:3px;color:var(--m)}#tl .on{border-color:var(--c);color:var(--t)}#tl .ok{border-color:#5dff9b}
+#log{height:120px;overflow:auto;color:var(--m)}textarea{width:100%;display:none}
+@media(max-width:700px){.two{grid-template-columns:1fr}}
+</style></head><body><main>
+<div id="bar"><h1>Micromouse V2</h1><button id="start">▶ Watch 3 tries</button><button id="pause">Pause</button><button id="reset">Restart</button><button id="newm">New maze</button>
+<label>View<select id="cam"><option value="orbit">3D</option><option value="top">top</option><option value="third">chase</option><option value="first">mouse eye</option></select></label>
+<label>Speed<select id="rate"><option>1</option><option selected>2</option><option>4</option><option>10</option></select></label></div>
+<section id="view"><div id="banner"></div><div id="warn">Collision</div></section>
+<div id="tl"></div>
+<section class="two"><div><h2>Map</h2><canvas id="map" width="540" height="540"></canvas></div><div><h2>Results</h2><div class="scroll"><table id="res"></table></div><button id="csv">Export CSV</button><textarea id="out" rows="5" readonly></textarea></div></section>
+<details><summary>More settings and live data</summary><div class="two"><div>
+<label>Algorithm<select id="alg"><option value="flood">Flood fill</option><option value="left">Left-hand wall</option><option value="right">Right-hand wall</option><option value="short">Shortest path</option></select></label>
+<label>Max speed <span id="vmv"></span><input type="range" id="vm" min="0.2" max="2" step="0.1" value="0.8"></label>
+<label>Sensor range <span id="rgv"></span><input type="range" id="rg" min="14" max="90" value="54"></label>
+<label>Left wheel %<input type="range" id="wl" min="80" max="120" value="100"></label><label>Right wheel %<input type="range" id="wr" min="80" max="120" value="100"></label>
+<label>Run all 3 tries automatically<input type="checkbox" id="auto" checked></label><label>Sensor beams<input type="checkbox" id="beams" checked></label><label>Wall correction<input type="checkbox" id="corr" checked></label><label>Flood values<input type="checkbox" id="fv" checked></label><label>Manual drive (WASD or arrows)<input type="checkbox" id="man" ></label>
+<label>Maze size (4–24)<input type="number" id="size" value="16" min="4" max="24"></label><label>Seed<input type="number" id="seed" value="7"></label>
+<button id="save">Save setup</button> <button id="load">Load setup</button></div>
+<div><table id="tel"></table><div id="dbg"></div><div id="log"></div></div></div></details>
+<section id="learn"><h2>How this works</h2><p><b>This is only a simulation</b> of how a micromouse works. It is not robot firmware. <a href="v1.html" style="color:var(--c)">Open version 1</a></p>
+<ol><li><b>Sense.</b> At each cell the mouse measures the distance to the walls ahead, left and right.</li>
+<li><b>Map.</b> It saves every wall it finds. Walls it has not seen are assumed open.</li>
+<li><b>Flood fill.</b> Every cell gets a number: how many steps it is from the goal. The mouse moves to the lowest neighbouring number, and recalculates when a new wall changes the numbers.</li>
+<li><b>Try 1.</b> It drives to the centre, then returns to the start, checking unexplored cells that might hide a shorter way.</li>
+<li><b>Try 2.</b> It follows the shortest route through walls it has confirmed, where turns cost extra.</li>
+<li><b>Try 3.</b> Same route at full speed. Zigzags become straight 45° diagonals.</li></ol>
+<h2>Traditional vs competitive micromouse</h2>
+<p>Here “traditional” means a typical beginner or college build, and “competitive” means a contest-winning style build. Both can run in the same classic maze: 16×16 cells of 18 cm each.</p>
+<div class="scroll"><table><tr><th><th>Traditional<th>Competitive</tr><tr><td>Goal<td>Reach the centre reliably<td>Reach it in the fewest seconds</tr><tr><td>Navigation<td>Wall following or basic flood fill<td>Flood fill with time-weighted path planning</tr><tr><td>Movement<td>Stop, turn 90°, go<td>Smooth curved turns and diagonals without stopping</tr><tr><td>Control<td>Open loop or simple P control<td>PID with encoder and gyro feedback, motion profiles</tr></table></div>
+<h2>Components generally used</h2>
+<div class="scroll"><table><tr><th>Part<th>Traditional<th>Competitive</tr><tr><td>Controller<td>Arduino Uno or Nano; ESP32<td>STM32 (F4, G4 or similar)</tr><tr><td>Motors<td>N20 geared DC motors<td>Coreless DC motors with light gearing</tr><tr><td>Motor driver<td>L298N or TB6612FNG<td>Small high-current MOSFET H-bridges</tr><tr><td>Wall sensors<td>Ultrasonic (HC-SR04) or Sharp IR modules<td>IR emitter and phototransistor pairs, pulsed</tr><tr><td>Position<td>Often none, or basic encoders<td>High-resolution magnetic encoders</tr><tr><td>Heading<td>Usually none<td>Gyro / IMU</tr><tr><td>Grip<td>Ordinary rubber wheels<td>Soft silicone tyres, often a suction fan</tr><tr><td>Body<td>Acrylic or 3D-printed chassis, jumper wires<td>Custom PCB that is also the chassis</tr><tr><td>Battery<td>2S Li-ion or LiPo<td>Small, high-discharge LiPo</tr></table></div>
+<p>An ESP32 is a good middle step: add encoders, IR sensors, a TB6612FNG driver and a gyro, and you can run flood fill properly.</p></section>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=i=>document.getElementById(i),PI=Math.PI,CM=18,DX=[0,1,0,-1],DZ=[-1,0,1,0],R=.22,TR=.42,NAMES=['N','E','S','W'];
+const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a)),clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),ang=d=>(d-1)*PI/2;
+let N,walls,boxes,S,goals,best=null,dl=null,keys={};
+const nb=(c,d)=>{const x=c%N+DX[d],z=(c/N|0)+DZ[d];return x<0||z<0||x>=N||z>=N?-1:z*N+x};
+const log=m=>{const e=document.createElement('div');e.textContent=(S?S.total.toFixed(1):'0.0')+' s  '+m;$('log').prepend(e)};
+
+function makeMaze(){
+ N=clamp(+$('size').value|0||16,4,24);$('size').value=N;
+ let s=(Math.abs(+$('seed').value|0)%2147483646)+1;const rnd=()=>(s=s*48271%2147483647)/2147483647;
+ walls=Array(N*N).fill(15);
+ const open=(c,d)=>{const n=nb(c,d);if(n<0)return;walls[c]&=~(1<<d);walls[n]&=~(1<<(d+2)%4)};
+ const st=N*(N-1),seen=new Set([st]),stack=[st];
+ while(stack.length){const c=stack[stack.length-1],o=[0,1,2,3].filter(d=>nb(c,d)>=0&&!seen.has(nb(c,d)));
+  if(!o.length){stack.pop();continue}const d=o[rnd()*o.length|0];open(c,d);seen.add(nb(c,d));stack.push(nb(c,d))}
+ for(let i=0;i<N*N/9;i++)open(rnd()*N*N|0,rnd()*4|0);
+ const a=(N-1)>>1,g=a*N+a;goals=[g,g+1,g+N,g+N+1];open(g,1);open(g,2);open(g+N+1,0);open(g+N+1,3);
+ boxes=[];const T=.035;
+ for(let c=0;c<N*N;c++){const x=c%N,z=c/N|0,w=walls[c];
+  if(w&1)boxes.push([x-T,z-T,x+1+T,z+T]);if(w&8)boxes.push([x-T,z-T,x+T,z+1+T]);
+  if(z==N-1&&w&4)boxes.push([x-T,N-T,x+1+T,N+T]);if(x==N-1&&w&2)boxes.push([N-T,z-T,N+T,z+1+T])}
+}
+function ray(x,z,a,max){const dx=Math.cos(a)||1e-9,dz=Math.sin(a)||1e-9;let best=max;
+ for(const b of boxes){if(Math.abs(b[0]-x)>max+1.5||Math.abs(b[1]-z)>max+1.5)continue;const p=(b[0]-x)/dx,q=(b[2]-x)/dx,r=(b[1]-z)/dz,t=(b[3]-z)/dz,n=Math.max(Math.min(p,q),Math.min(r,t)),f=Math.min(Math.max(p,q),Math.max(r,t));if(f>=n&&n>=0&&n<best)best=n}return best}
+function setWall(c,d,w){const n=nb(c,d);[[c,d],[n,(d+2)%4]].forEach(([i,k])=>{if(i<0)return;S.known[i]|=1<<k;if(w)S.map[i]|=1<<k;else S.map[i]&=~(1<<k)})}
+const blocked=(c,d,strict)=>nb(c,d)<0||(S.known[c]>>d&1?S.map[c]>>d&1:strict);
+function flood(t,strict){const D=Array(N*N).fill(999),q=[...t];q.forEach(c=>D[c]=0);
+ for(let i=0;i<q.length;i++)for(let d=0;d<4;d++){const c=q[i],n=nb(c,d);if(!blocked(c,d,strict)&&D[n]>D[c]+1){D[n]=D[c]+1;q.push(n)}}return D}
+function downhill(c,D,h,strict){let r=-1,k=1e9;for(const o of[0,1,3,2]){const d=(h+o)%4;if(!blocked(c,d,strict)&&D[nb(c,d)]<k){k=D[nb(c,d)];r=d}}return k<999?r:-1}
+function shortest(){ /* Dijkstra over (cell, heading), known openings only; turns cost extra */
+ const st=N*(N-1)*4,cost={[st]:0},prev={},open=new Set([st]);
+ while(open.size){let u=null;for(const i of open)if(u===null||cost[i]<cost[u])u=i;open.delete(u);const c=u>>2,h=u&3;
+  if(goals.includes(c)){const p=[c];while(u in prev){u=prev[u];if(u>>2!=p[0])p.unshift(u>>2)}return p}
+  for(let d=0;d<4;d++){if(blocked(c,d,1))continue;const v=nb(c,d)*4+d,k=cost[u]+1+(d==h?0:.6);if(!(v in cost)||k<cost[v]){cost[v]=k;prev[v]=u;open.add(v)}}}
+ return null}
+function unexplored(){const D=flood(goals);let c=N*(N-1),h=0;const out=[];
+ while(D[c]>0&&D[c]<999){h=downhill(c,D,h);c=nb(c,h);if(!S.vis.has(c))out.push(c)}return out}
+
+function home(){S.p={x:.5,z:N-.5,a:-PI/2};S.err={x:0,z:0,a:0};S.vl=S.vr=0;S.goal=null;S.h=0}
+function reset(){makeMaze();S={map:Array(N*N).fill(0),known:Array(N*N).fill(0),vis:new Set(),att:0,run:false,paused:false,t:0,total:0,dist:0,turns:0,hits:0,res:[],path:[],D:[],wave:0,v:0,w:0,trail:[],rays:[],hit:false,states:new Set()};
+ for(let c=0;c<N*N;c++)for(let d=0;d<4;d++)if(nb(c,d)<0)setWall(c,d,1);
+ best=null;home();S.D=flood(goals);sense();build();log('Maze ready: '+N+'×'+N+', seed '+$('seed').value)}
+function sense(){const p=S.p,m=$('rg').value/CM;S.rays=[0,-PI/2,PI/2,-PI/4,PI/4].map(o=>({a:p.a+o,d:ray(p.x,p.z,p.a+o,m)}))}
+
+/* speed run line: through the midpoints between cells, so zigzags become 45° diagonals */
+function diagonal(path){
+ const C=path.map(c=>[c%N+.5,(c/N|0)+.5]),W=[C[0]];
+ for(let i=1;i<C.length;i++)W.push([(C[i-1][0]+C[i][0])/2,(C[i-1][1]+C[i][1])/2]);W.push(C[C.length-1]);
+ const max=$('vm').value*100/CM,dir=i=>Math.atan2(W[i+1][1]-W[i][1],W[i+1][0]-W[i][0]),pts=[];let turns=0;
+ for(let i=0;i<W.length-1;i++){const [a,b]=[W[i],W[i+1]],n=Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/.05),t=i?Math.abs(wrap(dir(i)-dir(i-1))):0;if(t>.1)turns++;
+  for(let k=0;k<n;k++)pts.push({x:a[0]+(b[0]-a[0])*k/n,z:a[1]+(b[1]-a[1])*k/n,v:k==0&&t>.1?Math.min(max,t<1?2.5:1.5):max})}
+ const l=W[W.length-1];pts.push({x:l[0],z:l[1],v:.3});
+ for(let i=pts.length-2;i>=0;i--)pts[i].v=Math.min(pts[i].v,Math.sqrt(pts[i+1].v**2+24*Math.hypot(pts[i+1].x-pts[i].x,pts[i+1].z-pts[i].z)));
+ S.line=W;S.traj=pts;S.ti=0;S.turns=turns}
+function begin(a){
+ home();Object.assign(S,{att:a,t:0,dist:0,turns:0,hits:0,run:true,paused:false,path:[],states:new Set(),wave:0,trail:[],line:null,traj:null,goal:null});
+ S.ret=false;S.goalT=null;S.mode=a>1||$('alg').value=='short'?(a==3?'speed':'path'):$('alg').value;
+ if(S.mode=='speed'||S.mode=='path'){const p=shortest();if(!p){S.run=false;log('No known route to the goal yet. Explore first.');return}S.path=p;S.D=flood(goals,1);if(a==3)diagonal(p)}
+ log('Attempt '+a+' started ('+S.mode+')')}
+function finish(ok,why){S.run=false;S.vl=S.vr=S.v=S.w=0;
+ S.res.push({a:S.att,mode:S.mode,result:ok?'goal':why,toGoal:ok||S.goalT!==null?+(S.goalT??S.t).toFixed(2):'',time:+S.t.toFixed(2),dist:+(S.dist*CM/100).toFixed(2),turns:S.turns,hits:S.hits,cells:S.vis.size});
+ const g=S.goalT??(ok?S.t:null);if(g!==null&&(best===null||g<best))best=g;const run=S,a=S.att;if(ok&&a<3&&$('auto').checked)setTimeout(()=>{if(S===run&&S.att==a&&!S.run&&!S.paused)begin(a+1)},1500);
+ log('Attempt '+S.att+': '+(ok?(S.att==1&&S.ret?'back at start, ':'goal in ')+S.t.toFixed(2)+' s total':why))}
+function decide(){
+ const p=S.p,c=clamp(p.z+S.err.z|0,0,N-1)*N+clamp(p.x+S.err.x|0,0,N-1),h=S.h;
+ for(const o of[0,3,1]){const d=(h+o)%4,m=$('rg').value/CM;if(m>.55)setWall(c,d,ray(p.x,p.z,ang(d),m)<.75?1:0)}
+ S.vis.add(c);let d=-1;
+ if(S.mode=='speed'||S.mode=='path'){
+  if(goals.includes(c))return finish(true);
+  let i=S.path.indexOf(c);if(i<0||i+1>=S.path.length)return finish(false,'left the route');
+  d=[0,1,2,3].find(k=>nb(c,k)==S.path[i+1]);if(blocked(c,d))return finish(false,'route blocked');
+  let n=1;while(i+n+1<S.path.length&&nb(S.path[i+n],d)==S.path[i+n+1])n++;go(S.path[i+n],d);return}
+ const start=N*(N-1);
+ if(!S.ret&&goals.includes(c)){S.ret=true;S.goalT=S.t;log('Goal reached in '+S.t.toFixed(2)+' s. Returning to start and exploring.')}
+ if(S.ret&&c==start){S.path=shortest()||[];return finish(true)}
+ if(S.ret||S.mode=='flood'){const todo=S.ret?unexplored():[],D=flood(S.ret?(todo.length?todo:[start]):goals);if(D.some((v,i)=>v!=S.D[i]))S.wave=0;S.D=D;d=downhill(c,D,h)}
+ else{const k=c*4+h;if(S.states.has(k))return finish(false,'wall follower is looping');S.states.add(k);
+  d=(S.mode=='left'?[3,0,1,2]:[1,0,3,2]).map(o=>(h+o)%4).find(x=>!blocked(c,x))??-1}
+ if(d<0)return finish(false,$('rg').value/CM>.55?'no route found':'sensor range too short');
+ go(nb(c,d),d)}
+function go(cell,d){if(d!=S.h)S.turns++;S.h=d;S.goal={x:cell%N+.5,z:(cell/N|0)+.5}}
+
+function step(dt){
+ let v=0,w=0;const man=$('man').checked,max=$('vm').value*100/CM;
+ if(man){const f=(keys.w||keys.arrowup?1:0)-(keys.s||keys.arrowdown?1:0),t=(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0);v=f*max*.6;w=t*4}
+ else if(S.run&&S.traj){
+  const p=S.p,T=S.traj,x=p.x+S.err.x,z=p.z+S.err.z,gap=i=>Math.hypot(T[i].x-x,T[i].z-z),end=T.length-1;
+  while(S.ti<end&&gap(S.ti+1)<=gap(S.ti))S.ti++;
+  const q=T[Math.min(end,S.ti+4)],d=Math.hypot(q.x-x,q.z-z),al=wrap(Math.atan2(q.z-z,q.x-x)-p.a-S.err.a);
+  const c=(z|0)*N+(x|0);S.vis.add(c);
+  if(S.ti>=end-1&&gap(end)<.12)return finish(true);
+  v=Math.max(.3,T[Math.min(end,S.ti+2)].v);w=clamp(2*Math.max(Math.abs(S.v),.6)*Math.sin(al)/Math.max(d,.1),-14,14);
+  if(Math.abs(al)>1.2){v=0;w=Math.sign(al)*5}
+  S.t+=dt;S.total+=dt}
+ else if(S.run){
+  if(!S.goal){decide();if(!S.run)return}
+  const g=S.goal,p=S.p,e=S.err,dx=g.x-p.x-e.x,dz=g.z-p.z-e.z,r=Math.hypot(dx,dz),da=wrap(ang(S.h)-p.a-e.a),ahead=dx*DX[S.h]+dz*DZ[S.h];
+  if(ahead<.03&&Math.abs(da)<.2){S.goal=null;return}
+  const hd=da+clamp((dz*DX[S.h]-dx*DZ[S.h])*1.2,-.35,.35)*(r>.2?1:0);
+  if(Math.abs(hd)>.3)w=Math.sign(hd)*Math.min(8,Math.sqrt(60*Math.abs(hd)),Math.abs(hd)*12);
+  else{const top=S.mode=='speed'?max:max*.5;v=Math.min(top,Math.sqrt(16*Math.max(ahead,0))+.15);w=clamp(hd*10,-8,8)}
+  S.t+=dt;S.total+=dt}
+ const acc=16*dt;
+ const cv=(S.vl+S.vr)/2,cw=(S.vl-S.vr)/TR,nv=cv+clamp(v-cv,-acc,acc),nw=cw+clamp(w-cw,-(S.traj&&S.run?400:90)*dt,(S.traj&&S.run?400:90)*dt);S.vl=nv+nw*TR/2;S.vr=nv-nw*TR/2;
+ const l=S.vl*$('wl').value/100,r=S.vr*$('wr').value/100,p=S.p;
+ S.v=(l+r)/2;S.w=(l-r)/TR;p.a=wrap(p.a+S.w*dt);p.x+=Math.cos(p.a)*S.v*dt;p.z+=Math.sin(p.a)*S.v*dt;
+ const mv=Math.abs(S.v)*dt;S.dist+=mv;
+ /* odometry: trim and drift corrupt the estimate; side walls pull it back */
+ const e=S.err;e.a+=(mv*.012)+(S.w-(S.vl-S.vr)/TR)*dt*.15;
+ if($('corr').checked){if(ray(p.x,p.z,p.a-PI/2,.8)<.8||ray(p.x,p.z,p.a+PI/2,.8)<.8){const k=1-Math.min(1,mv*3+dt);e.a*=k;e.x*=k;e.z*=k}}
+ e.x-=Math.sin(p.a)*e.a*mv*.3;e.z+=Math.cos(p.a)*e.a*mv*.3;
+ let hit=false;
+ for(const b of boxes){if(Math.abs(b[0]-p.x)>1.5||Math.abs(b[1]-p.z)>1.5)continue;const x=clamp(p.x,b[0],b[2]),z=clamp(p.z,b[1],b[3]),dx=p.x-x,dz=p.z-z,q=Math.hypot(dx,dz);if(q<R&&q>1e-6){p.x=x+dx/q*R;p.z=z+dz/q*R;hit=true}}
+ if(hit&&!S.hit){S.hits++;log('Collision warning')}S.hit=hit}
+
+/* 3D */
+const view=$('view'),ren=new THREE.WebGLRenderer({antialias:true}),scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(55,1,.05,200);
+ren.setPixelRatio(Math.min(devicePixelRatio,2));ren.shadowMap.enabled=true;view.appendChild(ren.domElement);scene.background=new THREE.Color(0x0a1016);
+scene.add(new THREE.HemisphereLight(0xcfe3ff,0x35404c,.9));
+const sun=new THREE.DirectionalLight(0xfff2e0,.7);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);scene.add(sun,sun.target);
+const mat=(c,o={})=>new THREE.MeshStandardMaterial({color:c,roughness:.6,...o});
+function mesh(g,m,x,y,z,par){const o=new THREE.Mesh(g,m);o.position.set(x,y,z);o.castShadow=o.receiveShadow=true;par.add(o);return o}
+const box=(w,h,d)=>new THREE.BoxGeometry(w,h,d),cyl=(r,h)=>new THREE.CylinderGeometry(r,r,h,24);
+const bot=new THREE.Group();scene.add(bot);bot.scale.setScalar(1.3);
+const glow=new THREE.PointLight(0x5dff9b,1.4,2.5);glow.position.y=.5;bot.add(glow);
+const trail=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xffe14d}));trail.frustumCulled=false;scene.add(trail);let tn=-1;
+mesh(box(.38,.05,.28),mat(0x146b52),0,.09,0,bot);mesh(box(.16,.07,.16),mat(0x222a33,{metalness:.5}),-.05,.15,0,bot);
+const wheels=[-.19,.19].map(z=>{const g=new THREE.Group();g.position.set(-.02,.075,z);bot.add(g);mesh(cyl(.075,.05),mat(0x151515),0,0,0,g).rotation.x=PI/2;mesh(box(.12,.02,.056),mat(0xcccccc),0,0,0,g);return g});
+[[.19,0],[.1,-.13],[.1,.13]].forEach(([x,z])=>mesh(box(.04,.05,.05),mat(0x111111),x,.14,z,bot));
+const leds=[-.07,.07].map(z=>mesh(new THREE.SphereGeometry(.022),mat(0x333333),.13,.13,z,bot));
+mesh(new THREE.ConeGeometry(.04,.11,12),mat(0x4cc9e0,{emissive:0x1b6675}),.05,.21,0,bot).rotation.z=-PI/2;
+const beams=[0,1,2,3,4].map(()=>{const l=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3(1,0,0)]),new THREE.LineBasicMaterial({color:0xff5a4f}));l.frustumCulled=false;scene.add(l);return l});
+let maze,tiles,route,o={yaw:0,pitch:.95,r:14,x:8,z:8};
+function build(){
+ if(maze)scene.remove(maze);maze=new THREE.Group();scene.add(maze);
+ mesh(box(N+.3,.1,N+.3),mat(0x222d38,{roughness:.8}),N/2,-.05,N/2,maze);
+ const white=mat(0xe9edf0),red=mat(0xd6362e);
+ for(const b of boxes){const w=b[2]-b[0],d=b[3]-b[1],x=(b[0]+b[2])/2,z=(b[1]+b[3])/2;mesh(box(w,.26,d),white,x,.13,z,maze);mesh(box(w,.03,d),red,x,.275,z,maze)}
+ const g=new THREE.PlaneGeometry(.86,.86);
+ tiles=[...Array(N*N)].map((_,c)=>{const t=mesh(g,new THREE.MeshBasicMaterial({transparent:true,opacity:.45}),c%N+.5,.005,(c/N|0)+.5,maze);t.rotation.x=-PI/2;return t});
+ route=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0x4cc9e0}));maze.add(route);route.n=-1;
+ o={yaw:0,pitch:1.12,r:N*1.02,x:N/2,z:N/2+.3};sun.position.set(N*.2,N,N*.1);sun.target.position.set(N/2,0,N/2);
+ Object.assign(sun.shadow.camera,{left:-N,right:N,top:N,bottom:-N,far:N*3});sun.shadow.camera.updateProjectionMatrix()}
+function draw(dt){
+ const p=S.p,cx=Math.cos(p.a),cz=Math.sin(p.a);bot.position.set(p.x,0,p.z);bot.rotation.y=-p.a;
+ const T=S.trail,q=T[T.length-1];if(S.run&&(!q||Math.hypot(p.x-q.x,p.z-q.z)>.12))T.push(new THREE.Vector3(p.x,.05,p.z));
+ if(tn!==T.length){tn=T.length;trail.geometry.dispose();trail.geometry=new THREE.BufferGeometry().setFromPoints(T)}
+ wheels[0].rotation.z-=S.vl*dt/.075;wheels[1].rotation.z-=S.vr*dt/.075;
+ leds.forEach(l=>l.material.emissive.setHex(S.hit?0xff2020:S.run?0x20ff70:0x886600));
+ S.rays.forEach((r,i)=>{const a=beams[i].geometry.attributes.position;a.setXYZ(0,p.x,.14,p.z);a.setXYZ(1,p.x+Math.cos(r.a)*r.d,.14,p.z+Math.sin(r.a)*r.d);a.needsUpdate=true;beams[i].visible=$('beams').checked});
+ tiles.forEach((t,c)=>{const goal=goals.includes(c),d=S.D[c];t.visible=goal||($('fv').checked&&d<=S.wave)||S.vis.has(c);
+  if(goal)t.material.color.setHex(0xd6a12e);else if($('fv').checked&&d<=S.wave)t.material.color.setHSL(.55-Math.min(d/(N*2),.5),.7,.4);else t.material.color.setHex(0x2d4a66)});
+ if(route.n!==S.path){route.n=S.path;route.geometry.dispose();route.geometry=new THREE.BufferGeometry().setFromPoints((S.line||S.path.map(c=>[c%N+.5,(c/N|0)+.5])).map(q=>new THREE.Vector3(q[0],.03,q[1])))}
+ const m=$('cam').value,W=view.clientWidth,H=view.clientHeight;
+ if(ren.domElement.width!==Math.floor(W*ren.getPixelRatio())||ren.domElement.height!==Math.floor(H*ren.getPixelRatio())){ren.setSize(W,H);cam.aspect=W/H;cam.updateProjectionMatrix()}
+ if(m=='first'){cam.position.set(p.x+cx*.05,.23,p.z+cz*.05);cam.lookAt(p.x+cx,.2,p.z+cz)}
+ else if(m=='third'){cam.position.lerp(new THREE.Vector3(p.x-cx*1.2,1,p.z-cz*1.2),.12);cam.lookAt(p.x+cx*.4,.1,p.z+cz*.4)}
+ else{const pt=m=='top'?1.5707:o.pitch,y=m=='top'?0:o.yaw;cam.position.set(o.x+Math.sin(y)*Math.cos(pt)*o.r,Math.sin(pt)*o.r,o.z+Math.cos(y)*Math.cos(pt)*o.r);cam.lookAt(o.x,0,o.z)}
+ ren.render(scene,cam)}
+const pts=new Map();
+view.onpointerdown=e=>{view.setPointerCapture(e.pointerId);pts.set(e.pointerId,e)};
+view.onpointerup=view.onpointercancel=e=>pts.delete(e.pointerId);
+view.onpointermove=e=>{const q=pts.get(e.pointerId);if(!q)return;const dx=e.clientX-q.clientX,dy=e.clientY-q.clientY;
+ if(pts.size==2){const u=[...pts.values()].find(a=>a!==q);o.r*=Math.hypot(q.clientX-u.clientX,q.clientY-u.clientY)/(Math.hypot(e.clientX-u.clientX,e.clientY-u.clientY)||1)}
+ else if(e.shiftKey||e.buttons==2){const k=o.r/600,c=Math.cos(o.yaw),s=Math.sin(o.yaw);o.x-=(dx*c+dy*s)*k;o.z-=(dy*c-dx*s)*k}
+ else{o.yaw-=dx*.006;o.pitch=clamp(o.pitch+dy*.005,.15,1.55)}pts.set(e.pointerId,e)};
+view.oncontextmenu=e=>e.preventDefault();view.addEventListener('wheel',e=>{e.preventDefault();o.r=clamp(o.r*Math.exp(e.deltaY*.001),2,80)},{passive:false});
+
+/* panels */
+function panel(){
+ const p=S.p,c=(p.z|0)*N+(p.x|0),m=$('rg').value;
+ const row=a=>a.map(([k,v])=>`<tr><td>${k}</td><td>${v}</td></tr>`).join('');
+ $('tel').innerHTML=row([['Cell (x, y)',(p.x|0)+', '+(N-1-(p.z|0))],['Heading',(((p.a*180/PI+450)%360)|0)+'° '+NAMES[Math.round(p.a/(PI/2)+5)%4]],['Linear speed',(S.v*CM/100).toFixed(2)+' m/s'],['Angular velocity',(S.w*180/PI).toFixed(0)+'°/s'],['Wheels L / R',(S.vl*CM/100).toFixed(2)+' / '+(S.vr*CM/100).toFixed(2)+' m/s'],['Front, left, right',S.rays.slice(0,3).map(r=>r.d*CM>=m-.1?'—':(r.d*CM).toFixed(0)).join(', ')+' cm'],['Diagonals L, R',S.rays.slice(3).map(r=>(r.d*CM).toFixed(0)).join(', ')+' cm'],['Explored / unknown',S.vis.size+' / '+(N*N-S.vis.size)],['Distance',(S.dist*CM/100).toFixed(2)+' m'],['Turns / collisions',S.turns+' / '+S.hits],['Elapsed',S.t.toFixed(2)+' s'],['Attempt',S.att+' of 3'],['Best time',best===null?'—':best.toFixed(2)+' s']]);
+ $('dbg').textContent=(S.run?(S.paused?'Paused. ':'Running '+S.mode+'. '):'Idle. ')+'Flood value here: '+(S.D[c]<999?S.D[c]:'—')+'. Target: '+(S.goal?(S.goal.x|0)+', '+(N-1-(S.goal.z|0)):'none')+'. Estimate error: '+(Math.hypot(S.err.x,S.err.z)*CM).toFixed(1)+' cm.';
+ $('banner').textContent=S.run?['Try 1: '+(S.ret?'heading home, exploring':'finding the goal'),'Try 2: shortest path','Try 3: diagonal speed run'][S.att-1]+' · '+S.t.toFixed(1)+' s':S.att==0?'Press Watch 3 tries':S.att==3?'Finished · best '+(best===null?'—':best.toFixed(1)+' s'):'Try '+S.att+' done';
+ $('warn').style.display=S.hit?'block':'none';$('vmv').textContent=$('vm').value+' m/s';$('rgv').textContent=m+' cm';
+ $('tl').innerHTML=['Explore and return','Shortest path','Diagonal speed run'].map((n,i)=>`<div class="${S.run&&S.att==i+1?'on':S.res.some(r=>r.a==i+1&&r.result=='goal')?'ok':''}">${i+1}. ${n}</div>`).join('');
+ $('res').innerHTML='<tr><th>Try<th>Result<th>To goal s<th>Total s<th>m<th>Turns<th>Hits<th>Cells</tr>'+S.res.map(r=>`<tr><td>${r.a}<td>${r.result=='goal'&&r.a==1&&r.mode!='path'?'returned':r.result}<td>${r.toGoal}<td>${r.time}<td>${r.dist}<td>${r.turns}<td>${r.hits}<td>${r.cells}</tr>`).join('');
+ const g=$('map').getContext('2d'),k=540/N;g.fillStyle='#080d12';g.fillRect(0,0,540,540);g.textAlign='center';g.textBaseline='middle';g.font=k*.36+'px sans-serif';
+ for(let i=0;i<N*N;i++){const x=i%N*k,y=(i/N|0)*k;if(goals.includes(i)||S.vis.has(i)){g.fillStyle=goals.includes(i)?'#6b5320':'#223a50';g.fillRect(x,y,k,k)}
+  if($('fv').checked&&S.D[i]<=S.wave){g.fillStyle='#8fa2b5';g.fillText(S.D[i],x+k/2,y+k/2)}
+  g.fillStyle='#e5483f';[[0,0,k,2],[k-2,0,2,k],[0,k-2,k,2],[0,0,2,k]].forEach((s,d)=>{if(S.map[i]>>d&1)g.fillRect(x+s[0],y+s[1],s[2],s[3])})}
+ g.strokeStyle='#4cc9e0';g.lineWidth=3;g.beginPath();(S.line||S.path.map(c=>[c%N+.5,(c/N|0)+.5])).forEach((q,i)=>g[i?'lineTo':'moveTo'](q[0]*k,q[1]*k));g.stroke();
+ g.save();g.translate(p.x*k,p.z*k);g.rotate(p.a);g.fillStyle='#5dff9b';g.beginPath();g.moveTo(k*.4,0);g.lineTo(-k*.3,k*.25);g.lineTo(-k*.3,-k*.25);g.fill();g.restore()}
+
+/* controls */
+const nextA=()=>{if($('man').checked){$('man').checked=false}if(S.att>=3)return;begin(S.att+1)};
+$('start').onclick=()=>{if(S.paused){S.paused=false;$('pause').textContent='Pause';return}if(S.run)return;if(S.att>=3)reset();nextA()};
+$('pause').onclick=()=>{S.paused=!S.paused;$('pause').textContent=S.paused?'Resume':'Pause'};
+$('reset').onclick=$('newm').onclick=e=>{if(e.target.id=='newm')$('seed').value=Math.random()*1e6|0;$('pause').textContent='Pause';reset()};
+$('size').onchange=$('seed').onchange=reset;
+$('alg').onchange=()=>{if(S.run){finish(false,'algorithm changed')}log('Algorithm: '+$('alg').value+'. Press Start.')};
+$('man').onchange=()=>{if($('man').checked&&S.run)finish(false,'manual takeover');document.activeElement.blur()};
+const CFG=['size','seed','alg','vm','rg','wl','wr','rate'];
+$('save').onclick=()=>{try{localStorage.mm2=JSON.stringify(CFG.map(i=>$(i).value));log('Setup saved in this browser')}catch(e){log('This browser blocked saving')}};
+$('load').onclick=()=>{try{const a=JSON.parse(localStorage.mm2);CFG.forEach((i,n)=>$(i).value=a[n]);reset()}catch(e){log('No saved setup')}};
+window.claude?.use('downloads').then(d=>dl=d);
+$('csv').onclick=async()=>{if(!S.res.length)return log('Finish an attempt before exporting');
+ const text=[Object.keys(S.res[0]),...S.res.map(Object.values)].map(r=>r.join(',')).join('\n');
+ if(dl){try{await dl.save({filename:'micromouse-stats.csv',data:text});return}catch(e){}}
+ $('out').style.display='block';$('out').value=text;$('out').select();log('Copy the CSV from the box')};
+onkeydown=e=>{const k=e.key.toLowerCase();if($('man').checked&&(k.startsWith('arrow')||'wasd'.includes(k))){keys[k]=1;e.preventDefault()}};
+onkeyup=e=>keys[e.key.toLowerCase()]=0;onblur=()=>keys={};
+
+let last=0,tick=0;
+function frame(t){const dt=Math.min((t-last)/1000,.05)||0;last=t;
+ if(!S.paused){let left=dt*($('man').checked?1:+$('rate').value);while(left>1e-4){const h=Math.min(left,.004);step(h);left-=h}S.wave+=dt*40}
+ sense();draw(S.paused?0:dt*($('man').checked?1:+$('rate').value));if(tick++%5==0)panel();requestAnimationFrame(frame)}
+reset();requestAnimationFrame(frame);
+</script></body></html>
